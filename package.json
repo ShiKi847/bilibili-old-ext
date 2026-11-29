@@ -1,0 +1,27 @@
+{
+  "name": "bilibili-old-ext",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Pure Chrome Manifest V3 extension refactored from Bilibili-Old v10.13.17 with zero cold-start delay and Zero-FOUC.",
+  "license": "MIT",
+  "dependencies": {
+    "fflate": "^0.8.2",
+    "md5": "^2.3.0",
+    "protobufjs": "^7.4.0",
+    "quill-delta-to-html-cb": "^0.14.0"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.313",
+    "@types/md5": "^2.3.5",
+    "esbuild": "^0.25.0",
+    "fs-extra": "^11.3.0",
+    "navigation-api-types": "^0.6.1",
+    "typescript": "^5.8.3"
+  },
+  "scripts": {
+    "tsc": "tsc --noEmit",
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/build.mjs --watch"
+  }
+}
