@@ -33,7 +33,15 @@
 └── tsconfig.json
 ```
 
-## 开发与构建
+## 快速安装（普通用户推荐）
+
+1. 前往本仓库的 [Releases 页面](https://github.com/ShiKi847/bilibili-old-ext/releases) 下载最新版本的 **`bilibili-old-ext-v1.0.0.zip`** 并解压到一个固定文件夹（不要删除该文件夹）。
+2. 打开 Chrome（`chrome://extensions/`）或 Microsoft Edge（`edge://extensions/`）。
+3. 打开 **“开发者模式” / “开发人员模式”** 开关。
+4. 点击 **“加载已解压的扩展程序” / “加载解压缩的扩展”**（或直接把解压后的文件夹拖入扩展管理页面），选择刚才解压出来的目录。
+5. 访问任意 `https://www.bilibili.com` 页面即可生效；点击浏览器右上角扩展工具栏图标可随时呼出/收起设置面板。
+
+## 开发者从源码构建
 
 要求：**Node.js >= 18**、**Chrome / Chromium >= 111**。
 
@@ -51,13 +59,7 @@ npm run build
 npm run dev
 ```
 
-## 在 Chrome / Edge 中加载使用
-
-1. 运行 `npm run build` 生成 `dist/` 构建产物目录。
-2. 打开 Chrome（`chrome://extensions/`）或 Microsoft Edge（`edge://extensions/`）。
-3. 打开 **“开发者模式” / “开发人员模式”** 开关。
-4. 点击 **“加载已解压的扩展程序” / “加载解压缩的扩展”**，选择本项目生成的 `dist/` 目录。
-5. 访问任意 `https://www.bilibili.com` 页面即可生效；点击浏览器右上角扩展工具栏图标可随时呼出/收起设置面板。
+构建完成后，在 Chrome / Edge 扩展管理页加载生成的 `dist/` 目录即可。
 
 ## License
 
