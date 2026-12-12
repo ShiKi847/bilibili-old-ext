@@ -11,14 +11,23 @@ export type XMLHttpRequestResponses = {
     status: number;
     statusText: string;
 };
-const rules: [string[], Function][] = [];
+const rules = new Map<number, [string[], Function]>();
+let nextRuleId = 1;
 const open: any = XMLHttpRequest.prototype.open;
 (<any>XMLHttpRequest.prototype.open) = function (this: XMLHttpRequest, ...rest: XMLHttpRequestOpenParams) {
-    const args: [method: string, url: string, async?: boolean, username?: string | null, password?: string | null] = [...rest];
-    args[1] && rules.forEach(d => {
-        d && d[0].every(d => args[1].includes(d)) && d[1].call(this, args);
-    })
-    return open.call(this, ...args);
+    if (!rules.size || !rest[1]) {
+        return open.apply(this, rest);
+    }
+    const args: XMLHttpRequestOpenParams = [...rest];
+    const url = args[1];
+    rules.forEach(d => {
+        const keys = d[0];
+        for (let i = 0; i < keys.length; i++) {
+            if (!url.includes(keys[i])) return;
+        }
+        d[1].call(this, args);
+    });
+    return open.apply(this, args);
 }
 /**
  * 注册拦截修改xhr，本方法必须传入同步返回的回调函数，要使用异步回调请考虑左转`xhrhookasync`。
@@ -29,10 +38,10 @@ const open: any = XMLHttpRequest.prototype.open;
  * @returns 取消拦截的方法
  */
 export function xhrHook(url: string | string[], modifyOpen?: (args: XMLHttpRequestOpenParams) => void, modifyResponse?: (response: XMLHttpRequestResponses) => void, once = true) {
-    let id: number;
+    const id = nextRuleId++;
     const one = Array.isArray(url) ? url : [url];
     const two = function (this: XMLHttpRequest, args: XMLHttpRequestOpenParams) {
-        once && id && delete rules[id - 1];
+        once && rules.delete(id);
         if (modifyOpen) try { modifyOpen(args) } catch (e) { debug.error("modifyOpen of xhrhook", one, e) }
         if (modifyResponse) try {
             this.addEventListener("readystatechange", () => {
@@ -59,7 +68,7 @@ export function xhrHook(url: string | string[], modifyOpen?: (args: XMLHttpReque
             })
         } catch (e) { debug.error("modifyResponse of xhrhook", one, e) }
     }
-    id = rules.push([one, two]);
+    rules.set(id, [one, two]);
     return () => { removeXhrhook(id) };
 }
 /**
@@ -73,68 +82,66 @@ export function xhrHook(url: string | string[], modifyOpen?: (args: XMLHttpReque
  * @returns 取消拦截的方法
  */
 xhrHook.async = (url: string | string[], condition?: (args: XMLHttpRequestOpenParams) => boolean, modifyResponse?: (args: XMLHttpRequestOpenParams) => Promise<Omit<XMLHttpRequestResponses, "status" | "statusText">>, once = true) => {
-    let id: number, temp: [string[], Function];
+    const id = nextRuleId++;
+    let removed = false;
     const one = Array.isArray(url) ? url : [url];
+    const applyResponse = (xhr: XMLHttpRequest, args: XMLHttpRequestOpenParams, d: Omit<XMLHttpRequestResponses, "status" | "statusText">) => {
+        Reflect.defineProperty(xhr, "response", { configurable: true, value: d.response });
+        d.responseType && setResponseType(d.responseType, xhr);
+        d.responseText && Reflect.defineProperty(xhr, "responseText", { configurable: true, value: d.responseText });
+        d.responseXML && Reflect.defineProperty(xhr, "responseXML", { configurable: true, value: d.responseXML });
+        !xhr.responseURL && Reflect.defineProperty(xhr, "responseURL", { configurable: true, value: args[1] });
+        Reflect.defineProperty(xhr, "readyState", { configurable: true, value: 4 });
+        xhr.dispatchEvent(new ProgressEvent("readystatechange"));
+        xhr.dispatchEvent(new ProgressEvent("load"));
+        xhr.dispatchEvent(new ProgressEvent("loadend"));
+    };
     const two = function (this: XMLHttpRequest, args: XMLHttpRequestOpenParams) {
         try {
             if (!condition || condition(args)) {
                 (<any>this).xhrhookTimes = (<any>this).xhrhookTimes ? (<any>this).xhrhookTimes++ : 1; // 同意实例拦截次数
-                id && (temp = rules[id - 1]); // 临时移除同条件URL的hook，避免代理中使用了同url造成死循环
-                delete rules[id - 1];
+                const entry = rules.get(id);
+                rules.delete(id); // 临时移除同条件URL的hook，避免代理中使用了同url造成死循环
                 this.send = () => true; // 禁用XMLHttpRequest.send
                 (!args[2] || args[2] === true) && (this.timeout = 0); // 禁用超时
-                const et = setInterval(() => { this.dispatchEvent(new ProgressEvent("progress")); }, 50);
                 Reflect.defineProperty(this, "status", { configurable: true, value: 200 });
                 Reflect.defineProperty(this, "readyState", { configurable: true, value: 2 });
                 this.dispatchEvent(new ProgressEvent("readystatechange"));
-                modifyResponse ? modifyResponse(args).then(d => {
-                    clearInterval(et);
-                    if (d) {
-                        Reflect.defineProperty(this, "response", { configurable: true, value: d.response });
-                        d.responseType && setResponseType(d.responseType, this);
-                        d.responseText && Reflect.defineProperty(this, "responseText", { configurable: true, value: d.responseText });
-                        d.responseXML && Reflect.defineProperty(this, "responseXML", { configurable: true, value: d.responseXML });
-                        !this.responseURL && Reflect.defineProperty(this, "responseURL", { configurable: true, value: args[1] });
-                        Reflect.defineProperty(this, "readyState", { configurable: true, value: 4 });
-                        this.dispatchEvent(new ProgressEvent("readystatechange"));
-                        this.dispatchEvent(new ProgressEvent("load"));
-                        this.dispatchEvent(new ProgressEvent("loadend"));
-                    }
-                }).catch(d => {
-                    if ((<any>this).xhrhookTimes === 1) {
-                        if (d && d.response) { // 抛出的返回值有效，作为默认值还给调用处
-                            Reflect.defineProperty(this, "response", { configurable: true, value: d.response });
-                            d.responseType && setResponseType(d.responseType, this);
-                            d.responseText && Reflect.defineProperty(this, "responseText", { configurable: true, value: d.responseText });
-                            d.responseXML && Reflect.defineProperty(this, "responseXML", { configurable: true, value: d.responseXML });
-                            !this.responseURL && Reflect.defineProperty(this, "responseURL", { configurable: true, value: args[1] });
-                            Reflect.defineProperty(this, "readyState", { configurable: true, value: 4 });
-                            this.dispatchEvent(new ProgressEvent("readystatechange"));
-                            this.dispatchEvent(new ProgressEvent("load"));
-                            this.dispatchEvent(new ProgressEvent("loadend"));
-                        } else { // 抛出返回值无效，通知xhr事件
-                            this.dispatchEvent(new ProgressEvent("error"));
+                if (modifyResponse) {
+                    modifyResponse(args).then(d => {
+                        d && applyResponse(this, args, d);
+                    }).catch(d => {
+                        if ((<any>this).xhrhookTimes === 1) {
+                            if (d && d.response) { // 抛出的返回值有效，作为默认值还给调用处
+                                applyResponse(this, args, d);
+                            } else { // 抛出返回值无效，通知xhr事件
+                                this.dispatchEvent(new ProgressEvent("error"));
+                            }
+                        } else { // xhr被其他hook处理中，此处不做任何处理
+                            (<any>this).xhrhookTimes--;
                         }
-                    } else { // xhr被其他hook处理中，此处不做任何处理
-                        (<any>this).xhrhookTimes--;
-                    }
-                    debug.error("modifyResponse of xhrhookasync", one, d);
-                }).finally(() => {
-                    clearInterval(et);
-                    !once && (id = rules.push(temp)); // 恢复多次监听
-                }) : (this.abort(), !once && (id = rules.push(temp)))
-                clearInterval(et);
+                        debug.error("modifyResponse of xhrhookasync", one, d);
+                    }).finally(() => {
+                        !once && !removed && entry && rules.set(id, entry); // 原位恢复多次监听，避免数组无限膨胀
+                    });
+                } else {
+                    this.abort();
+                    !once && !removed && entry && rules.set(id, entry);
+                }
             }
         } catch (e) { debug.error("condition of xhrhook", one, e) }
     }
-    id = rules.push([one, two]);
-    return () => { removeXhrhook(id) };
+    rules.set(id, [one, two]);
+    return () => {
+        removed = true;
+        removeXhrhook(id);
+    };
 }
 /**
  * 注销xhrhook以节约开销，只在注册时设置了`once=false`时才需要使用本方法！ 
  * @param id `xhrhook`注册时的返回值，一个id只允许使用一次！
  */
-function removeXhrhook(id: number) { id >= 0 && delete rules[id - 1]; }
+function removeXhrhook(id: number) { rules.delete(id); }
 /**
  * `xhrhook`高级版本，用于另外两种封装的hook方法实现不了的操作，通过modify回调理论上可以实现任何xhrhook操作。
  * @param url 需要拦截的xhr的url匹配关键词或词组，词组间是并的关系，即必须同时满足才会触发拦截回调。
@@ -142,13 +149,14 @@ function removeXhrhook(id: number) { id >= 0 && delete rules[id - 1]; }
  * @returns 取消拦截的方法
  */
 xhrHook.ultra = (url: string | string[], modify: (this: XMLHttpRequest, xhr: XMLHttpRequest, args: XMLHttpRequestOpenParams) => void) => {
+    const iid = nextRuleId++;
     const one = Array.isArray(url) ? url : [url];
     const two = function (this: XMLHttpRequest, args: XMLHttpRequestOpenParams) {
         try {
             modify.call(this, this, args);
         } catch (e) { debug.error("xhrhook modify", one, modify, e) }
     }
-    const iid = rules.push([one, two]);
+    rules.set(iid, [one, two]);
     return () => { removeXhrhook(iid) };
 }
 /**

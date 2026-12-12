@@ -3,7 +3,8 @@ import { objUrl, urlObj } from "../format/url";
 
 const appendChild = Element.prototype.appendChild;
 const insertBefore = Element.prototype.insertBefore;
-const jsonp: [string[], Function][] = [];
+const jsonp = new Map<number, [string[], Function]>();
+let nextJsonpId = 1;
 
 interface DeferredScriptRecord {
     src: string;
@@ -113,32 +114,50 @@ function checkScriptGate(node: any): boolean {
 }
 
 function checkJsonp(node: any) {
-    if (checkScriptGate(node)) return;
-    if (node && (node.nodeName === 'SCRIPT' || node.nodeName === 'script') && node.src) {
-        jsonp.forEach(d => {
-            d && d[0].every(k => node.src.includes(k)) && d[1].call(node);
-        });
-    }
+    if (!node || node.nodeType !== 1 || (node.nodeName !== 'SCRIPT' && node.nodeName !== 'script')) return;
+    if (scriptGateMode !== 'off' && checkScriptGate(node)) return;
+    if (!jsonp.size) return;
+    const src: string = node.src;
+    if (!src) return;
+    jsonp.forEach(d => {
+        const keys = d[0];
+        for (let i = 0; i < keys.length; i++) {
+            if (!src.includes(keys[i])) return;
+        }
+        d[1].call(node);
+    });
 }
 Element.prototype.appendChild = function <T extends Node>(newChild: T): T {
-    checkJsonp(newChild);
+    if (scriptGateMode !== 'off' || jsonp.size) {
+        checkJsonp(newChild);
+    }
     return <T>appendChild.call(this, newChild);
 };
 Element.prototype.insertBefore = function <T extends Node>(newChild: T, refChild: Node | null): T {
-    checkJsonp(newChild);
+    if (scriptGateMode !== 'off' || jsonp.size) {
+        checkJsonp(newChild);
+    }
     return <T>insertBefore.call(this, newChild, refChild);
 };
 const append = Element.prototype.append;
 if (append) {
     Element.prototype.append = function (...nodes: (Node | string)[]) {
-        nodes.forEach(n => checkJsonp(n));
+        if (scriptGateMode !== 'off' || jsonp.size) {
+            for (let i = 0; i < nodes.length; i++) {
+                checkJsonp(nodes[i]);
+            }
+        }
         return append.apply(this, nodes);
     };
 }
 const prepend = Element.prototype.prepend;
 if (prepend) {
     Element.prototype.prepend = function (...nodes: (Node | string)[]) {
-        nodes.forEach(n => checkJsonp(n));
+        if (scriptGateMode !== 'off' || jsonp.size) {
+            for (let i = 0; i < nodes.length; i++) {
+                checkJsonp(nodes[i]);
+            }
+        }
         return prepend.apply(this, nodes);
     };
 }
@@ -151,10 +170,10 @@ if (prepend) {
  * @returns 取消拦截的方法
  */
 export function jsonpHook(url: string | string[], redirect?: (url: string) => string, modifyResponse?: (response: any, url: string, call: (res: any) => void) => any, once = true) {
-    let id: number;
+    const id = nextJsonpId++;
     const one = Array.isArray(url) ? url : [url];
     const two = function (this: HTMLScriptElement) {
-        once && id && delete jsonp[id - 1];
+        once && jsonp.delete(id);
         if (redirect) try { this.src = redirect(this.src) || this.src } catch (e) { debug.error("redirect of jsonphook", one, e) }
         if (modifyResponse) {
             const obj = urlObj(this.src);
@@ -171,7 +190,7 @@ export function jsonpHook(url: string | string[], redirect?: (url: string) => st
             }
         }
     };
-    id = jsonp.push([one, two]);
+    jsonp.set(id, [one, two]);
     return () => { removeJsonphook(id) };
 }
 /**
@@ -183,11 +202,11 @@ export function jsonpHook(url: string | string[], redirect?: (url: string) => st
  * @returns 取消拦截的方法
  */
 jsonpHook.async = (url: string | string[], condition?: (url: string) => boolean, modifyResponse?: (url: string) => Promise<any>, once = true) => {
-    let id: number;
+    const id = nextJsonpId++;
     const one = Array.isArray(url) ? url : [url];
     const two = function (this: HTMLScriptElement) {
         try {
-            once && id && delete jsonp[id - 1];
+            once && jsonp.delete(id);
             if (!condition || condition(this.src)) {
                 const src = this.src;
                 const obj = urlObj(src);
@@ -210,7 +229,7 @@ jsonpHook.async = (url: string | string[], condition?: (url: string) => boolean,
             }
         } catch (e) { debug.error("jsonphook", one, e) }
     }
-    id = jsonp.push([one, two]);
+    jsonp.set(id, [one, two]);
     return () => { removeJsonphook(id) };
 }
 /**
@@ -218,6 +237,7 @@ jsonpHook.async = (url: string | string[], condition?: (url: string) => boolean,
  * @param url 要禁止运行的脚本src匹配关键词或词组，词组间是并的关系，即必须同时满足才会触发拦截回调。
  */
 jsonpHook.scriptBlock = (url: string | string[]) => {
+    const id = nextJsonpId++;
     const one = Array.isArray(url) ? url : [url];
     const two = function (this: HTMLScriptElement) {
         try {
@@ -229,7 +249,7 @@ jsonpHook.scriptBlock = (url: string | string[]) => {
             }, 100);
         } catch (e) { debug.error("脚本拦截失败！", one, e) }
     }
-    jsonp.push([one, two]);
+    jsonp.set(id, [one, two]);
 }
 /**
  * 注册拦截脚本注入，本方法只能拦截通过`appendChild`等方法传入页面的脚本。  
@@ -240,7 +260,7 @@ jsonpHook.scriptBlock = (url: string | string[]) => {
  * @returns 取消拦截的方法
  */
 jsonpHook.scriptIntercept = (url: string | string[], redirect?: (url: string) => string, text?: (url: string) => string) => {
-    let id: number;
+    const id = nextJsonpId++;
     const one = Array.isArray(url) ? url : [url];
     const two = function (this: HTMLScriptElement) {
         try {
@@ -256,7 +276,7 @@ jsonpHook.scriptIntercept = (url: string | string[], redirect?: (url: string) =>
             }
         } catch (e) { debug.error("scriptIntercept", one, e) }
     }
-    id = jsonp.push([one, two]);
+    jsonp.set(id, [one, two]);
     return () => { removeJsonphook(id) };
 }
 /**
@@ -264,7 +284,7 @@ jsonpHook.scriptIntercept = (url: string | string[], redirect?: (url: string) =>
  * @param id 要取消注册的id，该值为注册时返回值，一个id只允许使用一次！
  */
 function removeJsonphook(id: number) {
-    id >= 0 && delete jsonp[id - 1];
+    jsonp.delete(id);
 }
 
 /**
@@ -274,11 +294,10 @@ function removeJsonphook(id: number) {
  * @returns 取消拦截的方法
  */
 jsonpHook.xhr = (url: string | string[]) => {
-    let id: number;
+    const id = nextJsonpId++;
     const one = Array.isArray(url) ? url : [url];
     const two = function (this: HTMLScriptElement) {
         try {
-            // "https://s.search.bilibili.com/main/suggest?jsoncallback=jqueryCallback_bili_6048207588082448&func=suggest&suggest_type=accurate&sub_type=tag&main_ver=v1&highlight=&userid=49811844&bangumi_acc_num=1&special_acc_num=1&topic_acc_num=1&upuser_acc_num=3&tag_num=10&special_num=10&bangumi_num=10&upuser_num=3&term=&rnd=0.19763260300544117&_=1699787584468"
             const obj = urlObj(this.src);
             if (obj) {
                 const callback: any = obj.callback || obj.jsoncallback;
@@ -299,6 +318,6 @@ jsonpHook.xhr = (url: string | string[]) => {
             }
         } catch (e) { debug.error("jsonphook", one, e) }
     }
-    id = jsonp.push([one, two]);
+    jsonp.set(id, [one, two]);
     return () => { removeJsonphook(id) };
 }

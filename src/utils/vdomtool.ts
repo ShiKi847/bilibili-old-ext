@@ -20,9 +20,9 @@ export class VdomTool {
     toFragment() {
         this.scriptPromises = [];
         const fragment = document.createDocumentFragment();
-        this.vdom.forEach(d => {
-            fragment.appendChild(this.createElement(d));
-        });
+        for (let i = 0; i < this.vdom.length; i++) {
+            fragment.appendChild(this.createElement(this.vdom[i]));
+        }
         return fragment;
     }
     /** 根据vdom生成真DOM（过滤script标签） */
@@ -34,42 +34,62 @@ export class VdomTool {
             return this.createSVG(element);
         }
         const node = document.createElement(element.tagName);
-        element.props && Object.entries(element.props).forEach(d => {
-            const val = (element.tagName === 'script' && d[0] === 'src' && d[1] === '//static.hdslb.com/js/jquery.min.js')
-                ? URLS.JQUERY
-                : d[1];
-            node.setAttribute(d[0], val);
-        });
-        element.text && node.appendChild(document.createTextNode(<string>element.text));
-        element.event && Object.entries(element.event).forEach(d => {
-            node.addEventListener(...d);
-        });
+        if (element.props) {
+            const isScript = element.tagName === 'script';
+            for (const key in element.props) {
+                const rawVal = element.props[key];
+                const val = (isScript && key === 'src' && rawVal === '//static.hdslb.com/js/jquery.min.js')
+                    ? URLS.JQUERY
+                    : rawVal;
+                node.setAttribute(key, val);
+            }
+        }
+        if (element.text) {
+            node.appendChild(document.createTextNode(<string>element.text));
+        }
+        if (element.event) {
+            for (const key in element.event) {
+                node.addEventListener(key, (<any>element.event)[key]);
+            }
+        }
         if (element.tagName === 'script') {
             // 保障脚本依次执行
             (<HTMLScriptElement>node).async = false;
             if (element.props?.src) {
                 this.scriptPromises.push(new Promise<void>(resolve => {
-                    const done = () => resolve();
+                    let settled = false;
+                    const timer = setTimeout(done, 10000);
+                    function done() {
+                        if (settled) return;
+                        settled = true;
+                        clearTimeout(timer);
+                        resolve();
+                    }
                     node.addEventListener('load', done, { once: true });
                     node.addEventListener('error', done, { once: true });
-                    setTimeout(done, 10000);
                 }));
             }
         }
-        element.children && element.children.forEach(d => {
-            node.appendChild(this.createElement(d));
-        });
+        if (element.children) {
+            for (let i = 0; i < element.children.length; i++) {
+                node.appendChild(this.createElement(element.children[i]));
+            }
+        }
         return node;
     }
     /** svg限定生成方法 */
     protected createSVG(element: Vdom) {
         const node = document.createElementNS("http://www.w3.org/2000/svg", element.tagName);
-        element.props && Object.entries(element.props).forEach(d => {
-            node.setAttribute(d[0], d[1]);
-        });
-        element.children && element.children.forEach(d => {
-            node.appendChild(this.createSVG(d));
-        });
+        if (element.props) {
+            for (const key in element.props) {
+                node.setAttribute(key, element.props[key]);
+            }
+        }
+        if (element.children) {
+            for (let i = 0; i < element.children.length; i++) {
+                node.appendChild(this.createSVG(element.children[i]));
+            }
+        }
         return node;
     }
     /** 添加为目标节点的子节点 */

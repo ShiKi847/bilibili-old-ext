@@ -1,30 +1,60 @@
 const arr: Record<number, ((code: string) => typeof code)[]>[] = [];
 const param: [string, string, string][] = [];
 const blockedPatterns: RegExp[] = [];
+const noop = () => { };
 let length: number;
+
+/** 判断当前正在执行的脚本（含已中和标记、原始 src 或调用栈兜底）是否命中阻断规则 */
+export function isScriptBlockedByPatterns(patterns: readonly RegExp[]): boolean {
+    if (!patterns.length) return false;
+    const currentScript = document.currentScript as any;
+    if (currentScript?.__BLOD_NEUTRALIZED__) return true;
+    const src = currentScript?.__BLOD_ORIGINAL_SRC__
+        || (currentScript instanceof HTMLScriptElement ? currentScript.src : '')
+        || '';
+    if (src) {
+        return patterns.some(p => p.test(src));
+    }
+    try {
+        const stack = new Error().stack || '';
+        if (stack && patterns.some(p => p.test(stack))) {
+            return true;
+        }
+    } catch { }
+    return false;
+}
+
 class Webpack {
     static load = false;
     static instance: Webpack | null = null;
     protected backup = typeof (<any>window).webpackJsonp === 'function' ? (<any>window).webpackJsonp : undefined;
     protected blockedBackup: any;
     protected wrapper: Function | null = null;
-    protected isBlockedScript(): boolean {
-        if (!blockedPatterns.length) return false;
-        const currentScript = document.currentScript as any;
-        if (currentScript?.__BLOD_NEUTRALIZED__) return true;
-        const src = currentScript?.__BLOD_ORIGINAL_SRC__
-            || (currentScript instanceof HTMLScriptElement ? currentScript.src : '')
-            || '';
-        if (src) {
-            return blockedPatterns.some(p => p.test(src));
-        }
-        try {
-            const stack = new Error().stack || '';
-            if (stack && blockedPatterns.some(p => p.test(stack))) {
-                return true;
+    protected ensureWrapper() {
+        if (this.wrapper) return this.wrapper;
+        this.wrapper = (chunkIds: any[], moreModules: any[], executeModules: any[]) => {
+            const len = moreModules.length ?? length;
+            if (len in arr) {
+                const obj = arr[len];
+                const pam = param[len];
+                for (const key in obj) {
+                    let code = moreModules[<any>key];
+                    if (code) {
+                        code = code.toString();
+                        const hooks = obj[key];
+                        for (let i = 0; i < hooks.length; i++) {
+                            code = hooks[i](code);
+                        }
+                        moreModules[<any>key] = new Function(pam[0], pam[1], pam[2], `(${code})(${pam[0]},${pam[1]},${pam[2]})`);
+                    } else {
+                        // 部分webpack此对象是类数组对象，取数组初始化时的值
+                        length = len;
+                    }
+                }
             }
-        } catch { }
-        return false;
+            return this.backup(chunkIds, moreModules, executeModules);
+        };
+        return this.wrapper;
     }
     constructor() {
         Webpack.load = true;
@@ -33,7 +63,7 @@ class Webpack {
             configurable: true,
             set: v => {
                 // 过滤掉外部被拦截的新版脚本（如新版 video.js / playlist.js）注册的 webpackJsonp runtime
-                if (this.isBlockedScript()) {
+                if (blockedPatterns.length && isScriptBlockedByPatterns(blockedPatterns)) {
                     this.blockedBackup = v;
                     return true;
                 }
@@ -42,30 +72,10 @@ class Webpack {
                 return true
             },
             get: () => {
-                if (this.isBlockedScript()) {
-                    return () => { };
+                if (blockedPatterns.length && isScriptBlockedByPatterns(blockedPatterns)) {
+                    return noop;
                 }
-                if (!this.backup) return this.backup;
-                this.wrapper = (chunkIds: any[], moreModules: any[], executeModules: any[]) => {
-                    const len = moreModules.length ?? length;
-                    if (len in arr) {
-                        const obj = arr[len];
-                        const pam = param[len];
-                        Object.entries(obj).forEach(d => {
-                            let code = moreModules[<any>d[0]];
-                            if (code) {
-                                code = code.toString();
-                                d[1].forEach(e => code = e(code));
-                                moreModules[<any>d[0]] = new Function(pam[0], pam[1], pam[2], `(${code})(${pam[0]},${pam[1]},${pam[2]})`);
-                            } else {
-                                // 部分webpack此对象是类数组对象，取数组初始化时的值
-                                length = len;
-                            }
-                        })
-                    }
-                    return this.backup(chunkIds, moreModules, executeModules);
-                };
-                return this.wrapper;
+                return this.backup ? this.ensureWrapper() : this.backup;
             }
         });
     }

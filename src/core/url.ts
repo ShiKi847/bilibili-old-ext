@@ -53,16 +53,24 @@ class UrlCleaner {
         window.addEventListener("mousedown", e => this.anchorClick(e));
         // 处理右键菜单
         window.addEventListener("contextmenu", e => this.anchorClick(e));
-        // 页面载入完成处理
+        // 页面载入完成处理（地址栏立即净化，全页链接改由空闲期批量处理，避免阻塞首屏）
         document.addEventListener("DOMContentLoaded", () => {
             this.location();
-            this.anchor(document.querySelectorAll("a"));
+            const scheduleIdle = (window as any).requestIdleCallback || ((cb: () => void) => setTimeout(cb, 1000));
+            scheduleIdle(() => this.anchor(document.querySelectorAll("a")));
         }, { once: true });
     }
     /** 净化url */
     clear(str: string) {
+        if (!str || str.startsWith('javascript:') || str.startsWith('mailto:') || str.startsWith('#') || str.includes('passport.bilibili.com')) {
+            return str;
+        }
+        // 快速短路：既无查询参数也无 BV 号，直接原样返回
+        if (!str.includes('?') && !/[Bb][Vv]1/.test(str)) {
+            return str;
+        }
         const url = new URL(str);
-        if (url && !str.includes('passport.bilibili.com')) {
+        if (url) {
             const params = url.params;
             // 旧版页面一般不支持bvid，转化为aid
             if (params.bvid) {
@@ -72,24 +80,31 @@ class UrlCleaner {
             if (params.aid && !Number(params.aid)) {
                 params.aid = <string>AV.fromBV(<string>params.aid);
             }
-            // 通杀
-            paramsSet.forEach(d => { delete params[d]; });
-            // 点杀
-            paramArr.forEach(d => {
-                if (params[d[0]]) {
-                    if (d[1].includes(<string>params[d[0]])) {
-                        delete params[d[0]];
-                    }
+            // 通杀（仅遍历实际存在的参数键）
+            for (const key in params) {
+                if (paramsSet.has(key)) {
+                    delete params[key];
                 }
-            });
+            }
+            // 点杀
+            for (let i = 0; i < paramArr.length; i++) {
+                const [k, vals] = paramArr[i];
+                if (params[k] && vals.includes(<string>params[k])) {
+                    delete params[k];
+                }
+            }
             url.base = AV.fromStr(url.base);
             url.hash && (url.hash = AV.fromStr(url.hash));
             return url.toJSON();
-        } else return str;
+        }
+        return str;
     }
     /** 净化URL */
     location() {
-        this.updateLocation(this.clear(location.href));
+        const cleaned = this.clear(location.href);
+        if (cleaned !== location.href) {
+            this.updateLocation(cleaned);
+        }
     }
     /** 更新URL而不触发重定向 */
     updateLocation(url: string, fun?: 'push') {
@@ -114,11 +129,16 @@ class UrlCleaner {
         this.anchor(<any>[f]);
     }
     /** 净化a标签 */
-    anchor(list: NodeListOf<HTMLAnchorElement>) {
-        list.forEach(d => {
-            if (!d.href) return;
-            d.href = this.clear(d.href);
-        });
+    anchor(list: NodeListOf<HTMLAnchorElement> | HTMLAnchorElement[]) {
+        for (let i = 0; i < list.length; i++) {
+            const d = list[i];
+            const href = d.href;
+            if (!href) continue;
+            const cleaned = this.clear(href);
+            if (cleaned !== href) {
+                d.href = cleaned;
+            }
+        }
     }
 }
 /** url净化组件 */

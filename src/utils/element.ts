@@ -11,7 +11,11 @@ import { poll } from "./poll";
  */
 export function addElement<T extends keyof HTMLElementTagNameMap>(tag: T, attribute?: Record<string, string>, parrent?: HTMLElement, innerHTML?: string, top?: boolean, replaced?: Element): HTMLElementTagNameMap[T] {
     const element = document.createElement(tag);
-    attribute && (Object.entries(attribute).forEach(d => element.setAttribute(d[0], d[1])));
+    if (attribute) {
+        for (const key in attribute) {
+            element.setAttribute(key, attribute[key]);
+        }
+    }
     innerHTML && element.insertAdjacentHTML('beforeend', innerHTML);
     replaced
         ? replaced.replaceWith(element)
@@ -32,10 +36,19 @@ export async function addCss(txt: string, id?: string, parrent?: Node) {
         await new Promise(r => poll(() => document.body, r));
     }
     parrent = parrent || document.head;
+    if (id) {
+        const existing = (<HTMLElement>parrent).querySelector?.<HTMLStyleElement>(`#${id}`);
+        if (existing) {
+            if (existing.textContent !== txt) {
+                existing.textContent = txt;
+            }
+            return existing;
+        }
+    }
     const style = document.createElement("style");
     style.setAttribute("type", "text/css");
-    id && !(<HTMLElement>parrent).querySelector(`#${id}`) && style.setAttribute("id", id);
-    style.appendChild(document.createTextNode(txt));
+    id && style.setAttribute("id", id);
+    style.textContent = txt;
     parrent.appendChild(style);
     return style;
 }
@@ -54,11 +67,11 @@ export function loadScript(src: string, onload?: () => void) {
             script.remove();
             onload && onload();
             r(true);
-        });
+        }, { once: true });
         script.addEventListener('error', () => {
             script.remove();
             j();
-        });
+        }, { once: true });
         (document.body || document.head || document.documentElement || document).appendChild(script);
     });
 }
@@ -73,10 +86,10 @@ export function loadStyle(href: string) {
         link.rel = 'stylesheet';
         link.addEventListener("load", () => {
             r(true);
-        });
+        }, { once: true });
         link.addEventListener('error', () => {
             j();
-        });
+        }, { once: true });
         (document.head || document.documentElement || document).appendChild(link);
     });
 }

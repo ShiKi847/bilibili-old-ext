@@ -2,6 +2,44 @@ import crypto from 'node:crypto';
 import fs from 'fs-extra';
 import esbuild from 'esbuild';
 
+/** 构建期轻量压缩内嵌 .css 与 .html 文本资产（保留 <script>/<pre>/<textarea> 内容不改动） */
+function minifyHtml(raw) {
+    const preserved = [];
+    let out = raw.replace(/<(script|pre|textarea)\b[^>]*>[\s\S]*?<\/\1>/gi, (m) => {
+        const idx = preserved.push(m) - 1;
+        return `<!--__PRESERVE_${idx}__-->`;
+    });
+    out = out.replace(/<style\b([^>]*)>([\s\S]*?)<\/style>/gi, (_, attrs, css) => {
+        try {
+            const minCss = esbuild.transformSync(css, { loader: 'css', minify: true }).code.trim();
+            return `<style${attrs}>${minCss}</style>`;
+        } catch {
+            return `<style${attrs}>${css}</style>`;
+        }
+    });
+    out = out
+        .replace(/<!--(?!__PRESERVE_\d+__)[\s\S]*?-->/g, '')
+        .replace(/>\s+</g, '><')
+        .replace(/\r?\n\s*/g, ' ')
+        .trim();
+    return out.replace(/<!--__PRESERVE_(\d+)__-->/g, (_, i) => preserved[Number(i)]);
+}
+
+const textMinifyPlugin = {
+    name: 'text-minify',
+    setup(build) {
+        build.onLoad({ filter: /\.css$/ }, async (args) => {
+            const raw = await fs.readFile(args.path, 'utf8');
+            const min = esbuild.transformSync(raw, { loader: 'css', minify: true }).code.trim();
+            return { contents: min, loader: 'text' };
+        });
+        build.onLoad({ filter: /\.html$/ }, async (args) => {
+            const raw = await fs.readFile(args.path, 'utf8');
+            return { contents: minifyHtml(raw), loader: 'text' };
+        });
+    }
+};
+
 const isWatch = process.argv.includes('--watch');
 const pkg = await fs.readJson('./package.json');
 const extVersion = String(pkg.version || '1.0.0');
@@ -71,6 +109,7 @@ const mainConfig = {
         '.css': 'text',
         '.txt': 'text',
     },
+    plugins: [textMinifyPlugin],
     define: commonDefines,
     inject: ['src/extension/gm-inject.ts'],
     banner: {

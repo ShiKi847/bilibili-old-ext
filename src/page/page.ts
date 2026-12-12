@@ -1,10 +1,17 @@
-import { toast } from "../core/toast";
 import { releaseAntiFoucBarrier } from "../extension/anti-fouc";
 import { blockScripts } from "../utils/hook/node";
-import { webpackBlock } from "../utils/hook/webpack";
-import { poll } from "../utils/poll";
+import { isScriptBlockedByPatterns, webpackBlock } from "../utils/hook/webpack";
 import { VdomTool } from "../utils/vdomtool";
 import { Header } from "./header";
+
+const NOOP_META_API = {
+    refresh: () => ({}),
+    inject: () => ({}),
+    pause: () => { },
+    resume: () => { },
+};
+const noopMeta = () => NOOP_META_API;
+const noopMount = function (this: any) { return this; };
 
 /** 重写页面基类 */
 export abstract class Page {
@@ -72,14 +79,10 @@ export abstract class Page {
     /** 解除新版 Vue 实例树上的 vue-meta，防止 $destroy() 后触发 50ms 定时器清空 document.title 与 [data-vue-meta] */
     protected disarmModernVueMeta(root: any) {
         if (!root) return;
-        const noopMeta = () => ({
-            refresh: () => ({}),
-            inject: () => ({}),
-            pause: () => { },
-            resume: () => { },
-        });
+        const disarmedProtos = new Set<object>();
         const disarmPrototype = (proto: any) => {
-            if (!proto) return;
+            if (!proto || typeof proto !== 'object' || disarmedProtos.has(proto)) return;
+            disarmedProtos.add(proto);
             try {
                 if ('$meta' in proto) {
                     Object.defineProperty(proto, '$meta', {
@@ -96,13 +99,9 @@ export abstract class Page {
             const node = stack.pop();
             if (!node || typeof node !== 'object' || visited.has(node)) continue;
             visited.add(node);
+            try { node._hasMetaInfo = false; } catch (e) { }
             try {
-                node._hasMetaInfo = false;
-            } catch (e) { }
-            try {
-                if ('_vueMeta' in node) {
-                    node._vueMeta = null;
-                }
+                if ('_vueMeta' in node) node._vueMeta = null;
             } catch (e) { }
             try {
                 Object.defineProperty(node, '$meta', {
@@ -115,13 +114,15 @@ export abstract class Page {
                 let proto = Object.getPrototypeOf(node);
                 let depth = 0;
                 while (proto && proto !== Object.prototype && depth++ < 6) {
+                    if (disarmedProtos.has(proto)) break;
                     disarmPrototype(proto);
                     proto = Object.getPrototypeOf(proto);
                 }
                 disarmPrototype(node.constructor?.prototype);
             } catch (e) { }
             if (Array.isArray(node.$children)) {
-                for (const child of node.$children) {
+                for (let i = 0; i < node.$children.length; i++) {
+                    const child = node.$children[i];
                     if (child && !visited.has(child)) {
                         stack.push(child);
                     }
@@ -133,20 +134,14 @@ export abstract class Page {
     protected disarmVueConstructor(ctor: any) {
         const proto = ctor?.prototype;
         if (!proto) return;
-        const noopMeta = () => ({
-            refresh: () => ({}),
-            inject: () => ({}),
-            pause: () => { },
-            resume: () => { },
-        });
         try {
             Object.defineProperty(proto, '$mount', {
                 configurable: true,
                 writable: true,
-                value: function () { return this; },
+                value: noopMount,
             });
         } catch (e) {
-            try { proto.$mount = function () { return this; }; } catch { }
+            try { proto.$mount = noopMount; } catch { }
         }
         try {
             if ('$meta' in proto) {
@@ -161,7 +156,6 @@ export abstract class Page {
     /** 解除新版 Vue 实例及原型链上的 $mount，防止未暴露 window.Vue 的新版包在 asyncData 结束后挂载覆写旧版 #app */
     protected disarmModernVueMount(root: any) {
         if (!root || typeof root !== 'object') return;
-        const noopMount = function (this: any) { return this; };
         try {
             Object.defineProperty(root, '$mount', {
                 configurable: true,
@@ -238,29 +232,12 @@ export abstract class Page {
     protected guardModernVue(patterns: readonly RegExp[]) {
         const win = <any>window;
         let value = win.Vue;
-        const isBlockedCaller = () => {
-            const cs = document.currentScript as any;
-            if (cs?.__BLOD_NEUTRALIZED__) return true;
-            const src = cs?.__BLOD_ORIGINAL_SRC__
-                || (cs instanceof HTMLScriptElement ? cs.src : '')
-                || '';
-            if (src) {
-                return patterns.some(p => p.test(src));
-            }
-            try {
-                const stack = new Error().stack || '';
-                if (stack && patterns.some(p => p.test(stack))) {
-                    return true;
-                }
-            } catch { }
-            return false;
-        };
         try {
             Object.defineProperty(window, 'Vue', {
                 configurable: true,
                 get: () => value,
                 set: (next: any) => {
-                    if (isBlockedCaller()) {
+                    if (isScriptBlockedByPatterns(patterns)) {
                         this.disarmVueConstructor(next);
                         throw new Error('[Bilibili-Old] Blocked late modern Vue runtime');
                     }
@@ -289,48 +266,32 @@ export abstract class Page {
     protected guardWebpackJsonp(patterns: readonly RegExp[]) {
         const win = <any>window;
         let value = win.webpackJsonp;
-        const shouldBlock = () => {
-            const currentScript = document.currentScript as any;
-            if (currentScript?.__BLOD_NEUTRALIZED__) return true;
-            const src = currentScript?.__BLOD_ORIGINAL_SRC__
-                || (currentScript instanceof HTMLScriptElement ? currentScript.src : '')
-                || '';
-            if (src) {
-                return patterns.some(pattern => pattern.test(src));
-            }
-            try {
-                const stack = new Error().stack || '';
-                if (stack && patterns.some(pattern => pattern.test(stack))) {
-                    return true;
-                }
-            } catch { }
-            return false;
-        };
         const wrapPush = () => {
             const target = value;
             if (!target || typeof target.push !== 'function' || target.push.__BLOD_WEBPACK_GUARD__) return;
             const originalPush = target.push;
             const guardedPush = function (this: any, ...args: any[]) {
-                return shouldBlock() ? this.length : originalPush.apply(this, args);
+                return isScriptBlockedByPatterns(patterns) ? this.length : originalPush.apply(this, args);
             };
             Object.defineProperty(guardedPush, '__BLOD_WEBPACK_GUARD__', { value: true });
             target.push = guardedPush;
         };
         Reflect.defineProperty(window, 'webpackJsonp', {
             configurable: true,
-            get: () => value,
+            get: () => {
+                wrapPush();
+                return value;
+            },
             set: next => {
                 value = next;
-                if (shouldBlock() && Array.isArray(value)) {
+                if (isScriptBlockedByPatterns(patterns) && Array.isArray(value)) {
                     value.length = 0;
                 }
                 wrapPush();
             }
         });
         wrapPush();
-        const timer = setInterval(wrapPush, 50);
         setTimeout(() => {
-            clearInterval(timer);
             try {
                 const current = win.webpackJsonp;
                 Reflect.deleteProperty(window, 'webpackJsonp');
@@ -354,9 +315,14 @@ export abstract class Page {
     protected loadedCallback() {
         this.initilized = true;
         this.vdom.scriptsReady.then(() => {
-            poll(() => document.readyState === "complete", () => {
+            const dispatchLoad = () => {
                 document.querySelector("#jvs-cert") || window.dispatchEvent(new ProgressEvent("load"));
-            });
+            };
+            if (document.readyState === "complete") {
+                dispatchLoad();
+            } else {
+                window.addEventListener("load", () => setTimeout(dispatchLoad, 0), { once: true });
+            }
         });
     }
 }

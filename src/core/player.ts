@@ -344,7 +344,7 @@ class Player {
                             }
                         }
                     }
-                })
+                }, 100, 15)
             }
             user.userStatus!.danmakuProtect && this.danmakuProtect();
         });
@@ -433,11 +433,19 @@ class Player {
             ], true)
         }
     }
-    /** 备份播放器设置 */
+    /** 备份播放器设置（仅内容变更时写回存储，避免每次切页无效 IPC 写盘） */
     protected playerSettings() {
         const local = localStorage.getItem('bilibili_player_settings');
         if (local) {
-            GM.setValue('bilibili_player_settings', local);
+            try {
+                const serialized = typeof local === 'string' ? local : JSON.stringify(local);
+                if (window.sessionStorage.getItem('__blod_ps_sync') !== serialized) {
+                    window.sessionStorage.setItem('__blod_ps_sync', serialized);
+                    GM.setValue('bilibili_player_settings', local);
+                }
+            } catch {
+                GM.setValue('bilibili_player_settings', local);
+            }
         } else {
             GM.getValue('bilibili_player_settings').then(d => {
                 d && localStorage.setItem('bilibili_player_settings', d);
@@ -447,23 +455,27 @@ class Player {
     /** 正在更新播放器 */
     protected updating = false;
     /**
-     * 加载播放器
+     * 加载播放器（并行预取 jQuery 与播放器样式，缩短起播冷启动耗时）
      * @param force 强制更新
      */
     async loadplayer(force = false) {
-        if (!(<any>window).jQuery) await loadScript(URLS.JQUERY);
+        const jqueryReady = (<any>window).jQuery ? Promise.resolve(true) : loadScript(URLS.JQUERY);
         try {
             if (user.userStatus!.bilibiliplayer) {
+                const cssDone = loadStyle(GM.getResourceURL('player/video.css'));
+                await jqueryReady;
                 await Promise.all([
                     loadScript(GM.getResourceURL('player/video.js')),
-                    loadStyle(GM.getResourceURL('player/video.css'))
+                    cssDone
                 ]);
             } else {
+                await jqueryReady;
                 await loadScript(URLS.VIDEO);
                 addCss('.bilibili-player-video-progress-detail-img {transform: scale(0.333333);transform-origin: 0px 0px;}', 'detail-img');
             }
         } catch (e) {
             this.updating || toast.error('播放器加载失败！', '已回滚~', e)();
+            await jqueryReady.catch(() => { });
             await loadScript(URLS.VIDEO);
             addCss('.bilibili-player-video-progress-detail-img {transform: scale(0.333333);transform-origin: 0px 0px;}', 'detail-img');
         }

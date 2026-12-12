@@ -15,6 +15,8 @@ let load = false;
 /** 用于暂存页面事件 */
 let events: Record<string, any> = {};
 export class Comment {
+    /** 单例实例，避免 AV/List 页与 index.ts 重复注册评论 hook */
+    private static instance?: Comment;
     /** 还原超链接标题 */
     static commentJumpUrlTitle = false;
     /** 显示评论图片 */
@@ -22,6 +24,10 @@ export class Comment {
     /** 评论页数 */
     protected count = 0;
     constructor() {
+        if (Comment.instance) {
+            return Comment.instance;
+        }
+        Comment.instance = this;
         Feedback = undefined;
         loading = false;
         load = false;

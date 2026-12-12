@@ -16,8 +16,8 @@ import cssMessage from '../css/message.css';
 import { DynamicBannerRenderer } from "../core/banner-render";
 import type { BannerConfig } from "../core/banner-render";
 
-const dynamicNewFetchHook = new FetchHook("api.vc.bilibili.com/dynamic_svr/v1/dynamic_svr/dynamic_new");
-const iframeJSFetchHook = new FetchHook("/index.");
+let dynamicNewFetchHook: FetchHook | null = null;
+let iframeJSFetchHook: FetchHook | null = null;
 function isDynamicNavPage(): boolean {
     return location.href.includes('t.bilibili.com/pages/nav/index');
 }
@@ -229,12 +229,40 @@ export class Header {
         }, false);
     }
     // 已失效 2023-09-18
-    /** 顶栏动图 */
+    /** 顶栏动图（按需还原精简索引结构） */
     protected static indexIcon() {
         jsonpHook.async("api.bilibili.com/x/web-interface/index/icon", undefined, async () => {
+            const item = subArray(indexIcon.fix) as [string, string, string, (string | string[])?];
+            const [id, title, rawIcon, rawLinks] = item;
+            const icon = rawIcon.startsWith('p/')
+                ? `https://i0.hdslb.com/bfs/activity-plat/${rawIcon.slice(2)}`
+                : /^[012]\//.test(rawIcon)
+                    ? `https://i${rawIcon[0]}.hdslb.com/bfs/active/${rawIcon.slice(2)}`
+                    : rawIcon;
+            const expandLink = (u: string) => u.startsWith('?')
+                ? `https://search.bilibili.com/all?keyword=${u.slice(1)}`
+                : u;
+            const links = rawLinks === undefined
+                ? [`https://search.bilibili.com/all?keyword=${encodeURIComponent(title)}`]
+                : Array.isArray(rawLinks)
+                    ? rawLinks.map(expandLink)
+                    : [expandLink(rawLinks)];
             return {
                 code: 0,
-                data: subArray(indexIcon.fix),
+                data: {
+                    id,
+                    type: "fix",
+                    title,
+                    deltime: "0",
+                    posttime: "0",
+                    edittime: "0",
+                    sttime: "0",
+                    endtime: "0",
+                    state: "1",
+                    icon,
+                    weight: "0",
+                    links
+                },
                 message: "0",
                 ttl: 1
             }
@@ -348,7 +376,11 @@ export class Header {
         this.oldHeader.className = 'z-top-container has-menu';
         this.hookHeadV2();
         this.feedCount();
-        poll(() => document.readyState === 'complete', () => this.styleClear());
+        if (document.readyState === 'complete') {
+            this.styleClear();
+        } else {
+            window.addEventListener('load', () => this.styleClear(), { once: true });
+        }
     }
 
     /** 动态面板API注入 */
@@ -541,14 +573,10 @@ export class Header {
 
     /** 查找页面中的顶栏目标占位节点 */
     public findHeaderTarget(): HTMLElement | null {
-        return document.querySelector<HTMLElement>('#internationalHeader')
-            || document.querySelector<HTMLElement>('#biliMainHeader')
-            || document.querySelector<HTMLElement>('#bili-header-container')
-            || document.querySelector<HTMLElement>('#home_nav')
-            || document.querySelector<HTMLElement>('.bili-header__bar')
-            || ((location.host === "space.bilibili.com" || location.host === "t.bilibili.com")
-                ? document.querySelector<HTMLElement>('.bili-header')
-                : null);
+        const selector = (location.host === "space.bilibili.com" || location.host === "t.bilibili.com")
+            ? '#internationalHeader, #biliMainHeader, #bili-header-container, #home_nav, .bili-header__bar, .bili-header'
+            : '#internationalHeader, #biliMainHeader, #bili-header-container, #home_nav, .bili-header__bar';
+        return document.querySelector<HTMLElement>(selector);
     }
     /** 清理新版顶栏写入的不兼容 window.UserStatus，避免旧版 header.js 跳过初始化 */
     protected static cleanIncompatibleUserStatus() {
@@ -594,15 +622,20 @@ export class Header {
                 this.loadOldHeader(d);
             });
         }
-        // 远古顶栏
+        // 远古顶栏（现代页面完成加载或已挂载新版顶栏后立即停轮询，避免空跑 3 分钟）
         if (!this.isAncientHeadPolling) {
             this.isAncientHeadPolling = true;
-            poll(() => document.querySelector<HTMLElement>('.z_top_container'), d => {
+            poll(() => {
+                const el = document.querySelector<HTMLElement>('.z_top_container');
+                if (el) return el;
+                return (this.oldHeadLoaded || document.readyState === 'complete') ? ('__STOP__' as const) : null;
+            }, d => {
                 this.isAncientHeadPolling = false;
+                if (d === '__STOP__') return;
                 this.loadOldHeader(d);
                 const ancientHead = document.querySelector<HTMLElement>('.header');
                 if (ancientHead) ancientHead.style.display = 'none';
-            });
+            }, 100, 15);
         }
         // poll(() => document.querySelector<HTMLElement>('.international-footer'), d => this.loadOldFooter(d));
         // poll(() => document.querySelector<HTMLElement>('#biliMainFooter'), d => this.loadOldFooter(d));
@@ -820,13 +853,15 @@ export class Header {
             })
     }
     static dynamicBanner = false;
-    /** 顶栏样式修复 */
+    /** 顶栏样式修复（合并单次注入，配合 addCss 去重避免重复重算样式） */
     protected static styleFix() {
-        addCss(".nav-item.live {width: auto;}.lt-row {display: none !important;} .bili-header-m #banner_link{background-size: cover;background-position: center !important;}", 'lt-row-fix');
-        addCss(cssAvatarAnimation, "avatarAnimation");
-        // 使用 backdrop-filter 给 nav-mask 加模糊，替代 blur-bg
-        addCss('.nav-menu .blur-bg{display: none !important;}', 'hide-blur-bg');
-        addCss('.nav-menu .nav-mask{background: rgba(255,255,255,0.4) !important; backdrop-filter: blur(4px) !important; -webkit-backdrop-filter: blur(20px) !important;}', 'nav-mask-blur');
+        addCss(
+            `.nav-item.live{width:auto}.lt-row{display:none!important}.bili-header-m #banner_link{background-size:cover;background-position:center!important}` +
+            `.nav-menu .blur-bg{display:none!important}` +
+            `.nav-menu .nav-mask{background:rgba(255,255,255,.4)!important;backdrop-filter:blur(4px)!important;-webkit-backdrop-filter:blur(20px)!important}` +
+            cssAvatarAnimation,
+            'old-header-style-fix'
+        );
     }
     /** 禁用新版顶栏相关样式 */
     protected async styleClear() {
@@ -867,11 +902,8 @@ export class Header {
             }
             dynamicNumCalled = true;
             try {
-                const res = await fetch('https://api.bilibili.com/x/web-interface/dynamic/entrance?alltype_offset=0&video_offset=0&article_offset=0&web_location=333.1007', {
-                    credentials: 'include'
-                });
-                const json = await res.json();
-                const count: number = json?.data?.update_info?.item?.count ?? 0;
+                await Header.fetchEntrance();
+                const count = Header.dynamicNewCounts.video;
                 const response = JSON.stringify({ code: 0, message: 'OK', ttl: 1, data: { new_num: count, update_num: count } });
                 return { response, responseText: response };
             } catch {
@@ -885,8 +917,11 @@ export class Header {
     }
     /** 修复动态面板历史分割线 */
     protected hookIframeJS() {
-        // 使用提前初始化的 FetchHook 拦截 JS 文件
+        if (!iframeJSFetchHook) {
+            iframeJSFetchHook = new FetchHook("/index.");
+        }
         iframeJSFetchHook.response(async (res) => {
+            if (!res.url.includes('.js')) return;
             try {
                 let js = await res.text();
                 if (!js) return;
@@ -903,7 +938,9 @@ export class Header {
     }
 
     protected hookDynamicNew() {
-        // 使用提前初始化的 FetchHook 设置响应拦截
+        if (!dynamicNewFetchHook) {
+            dynamicNewFetchHook = new FetchHook("api.vc.bilibili.com/dynamic_svr/v1/dynamic_svr/dynamic_new");
+        }
         dynamicNewFetchHook.response(async (res) => {
             const url = res.url;
             const isArticle = url.includes("type_list=64") || url.includes("type_list=%36%34");

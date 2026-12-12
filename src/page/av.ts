@@ -57,13 +57,20 @@ export class PageAV extends Page {
     /** 同步合集面板UI（切P重载播放器后需重新应用） */
     protected updatePlaylistUI?: () => void;
 
-    protected like: Like;
+    protected like!: Like;
 
     protected webpackJsonp = true;
 
     protected keepInitialState = true;
 
-    protected neutralizeScriptPatterns = modernVideoScriptPatterns;
+    protected neutralizeScriptPatterns: readonly RegExp[] = modernVideoScriptPatterns;
+
+    /** 是否在视频详情加载时挂载合集播单（PageList 由列表逻辑接管，置 false） */
+    protected enableUgcSection = true;
+
+    /** 详情关联动态 hook 注销器（防止切视频重复注册泄漏） */
+    protected removeStatHook?: () => void;
+    protected removePlaytagHook?: () => void;
 
     protected get aid() {
         return BLOD.aid;
@@ -73,11 +80,29 @@ export class PageAV extends Page {
         BLOD.aid = v;
     }
 
-    constructor() {
+    constructor(autoInit = true) {
         super(html);
+        if (autoInit) {
+            this.initBaseState();
+            this.resolveInitialAid();
+            this.prefetchDetail();
+            this.setupAvHooks();
+            this.activityHook();
+            this.updateDom();
+            // 确保新版脚本若在切页前把地址栏改回 BV 号，在旧版脚本读取路由前还原为 av 号
+            urlCleaner.location();
+        }
+    }
+
+    /** 捕获首屏状态并锁死 __INITIAL_STATE__ */
+    protected initBaseState() {
         this.rawInitialState = getInitialVideoState() || (window as any).__INITIAL_STATE__;
         lockInitialState();
         propertyHook(window, '__INITIAL_STATE__', undefined);
+    }
+
+    /** 从 URL 或首屏状态提取初始 aid */
+    protected resolveInitialAid() {
         if (!this.aid) {
             location.href.replace(/av\d+/i, d => this.aid = <any>d.slice(2));
             if (!this.aid) {
@@ -90,17 +115,23 @@ export class PageAV extends Page {
                 this.aid = Number(this.rawInitialState.aid);
             }
         }
+    }
+
+    /** 首屏状态缺失完整分P信息时提前并发预请求 view/detail */
+    protected prefetchDetail() {
         if (this.aid && (!this.rawInitialState || !this.rawInitialState.videoData?.cid || !Array.isArray(this.rawInitialState.videoData?.pages) || !this.rawInitialState.videoData.pages.length)) {
             this.detailPromise = apiViewDetail(Number(this.aid));
         }
+    }
+
+    /** 注册旧版视频页通用 Hook 与组件 */
+    protected setupAvHooks() {
         new Comment();
         this.like = new Like();
         propertyHook(window, '__playinfo__', undefined);
         location.href.includes("/s/video") && urlCleaner.updateLocation(location.href.replace("s/video", "video"));
         this.enLike();
         this.aidLostCheck();
-        this.activityHook();
-        // this.biliUIcomponents();
         this.favCode();
         this.tagTopic();
         this.menuConfig();
@@ -113,9 +144,6 @@ export class PageAV extends Page {
         this.exp();
         Header.primaryMenu();
         Header.banner();
-        this.updateDom();
-        // 确保新版脚本若在切页前把地址栏改回 BV 号，在旧版脚本读取路由前还原为 av 号
-        urlCleaner.location();
     }
 
     /**
@@ -273,27 +301,33 @@ export class PageAV extends Page {
             if (res.data.View) {
                 this.syncDocumentTitle(res.data.View.title);
                 const stat = res.data.View.stat || {};
-                const response = `{ "code": 0, "message": "0", "ttl": 1, "data": ${JSON.stringify(stat)} }`;
-                xhrHook.async('/x/web-interface/archive/stat?', undefined, async () => {
-                    // 原接口被429，使用本处数据替代
+                this.removeStatHook?.();
+                this.removeStatHook = xhrHook.async('/x/web-interface/archive/stat?', undefined, async () => {
+                    // 原接口被429，使用本处数据替代（按需序列化）
+                    const response = `{ "code": 0, "message": "0", "ttl": 1, "data": ${JSON.stringify(stat)} }`;
                     return { response, responseText: response, responseType: 'json' };
                 });
                 Promise.resolve().then(() => {
                     user.userStatus!.staff && res.data.View.staff && this.staff(res.data.View.staff);
                 });
-                if (user.userStatus!.ugcSection && res.data.View.ugc_season) {
+                if (this.enableUgcSection && user.userStatus!.ugcSection && res.data.View.ugc_season) {
                     this.ugcSection(res.data.View.ugc_season, res.data.View.owner);
                 }
                 // 记录视频数据
                 videoInfo.aidDatail(res.data.View);
             }
             if (res.data.Related) {
-                const response = JSON.stringify(res.data.Related.map((d: any) => {
-                    return [d.pic, d.aid, d.title, d.stat ? d.stat.view : '', d.stat ? d.stat.danmaku : '', , d.stat ? d.stat.favorite : ''];
-                }));
-                xhrHook.async('comment.bilibili.com/playtag', undefined, async () => {
-                    // 推荐视频接口404
-                    return { response, responseText: response, responseType: 'json' };
+                const related = res.data.Related;
+                let cachedResponse: string | undefined;
+                this.removePlaytagHook?.();
+                this.removePlaytagHook = xhrHook.async('comment.bilibili.com/playtag', undefined, async () => {
+                    // 推荐视频接口404（按需序列化并缓存）
+                    if (cachedResponse === undefined) {
+                        cachedResponse = JSON.stringify(related.map((d: any) =>
+                            [d.pic, d.aid, d.title, d.stat ? d.stat.view : '', d.stat ? d.stat.danmaku : '', , d.stat ? d.stat.favorite : '']
+                        ));
+                    }
+                    return { response: cachedResponse, responseText: cachedResponse, responseType: 'json' };
                 }, false);
             }
         }
@@ -547,7 +581,23 @@ export class PageAV extends Page {
         switchVideo(() => this.updatePlaylistUI?.());
     }
 
-    /** hook合集切p回调 */
+    /** 更新切集/切P后的地址栏（子类 PageList 可覆写为列表 URL） */
+    protected updatePartUrl(aid: number, targetP: number, sameAid: boolean) {
+        const pParam = targetP > 1 ? `/?p=${targetP}` : '';
+        const targetUrl = `/video/av${aid}${pParam}`;
+        if (sameAid) {
+            const curUrl = location.pathname + location.search;
+            if (targetP === 1 && curUrl === `/video/av${aid}/?p=1`) {
+                history.replaceState(history.state, '', targetUrl);
+            } else if (curUrl !== targetUrl && curUrl !== `/video/av${aid}/${pParam ? `?p=${targetP}` : ''}`) {
+                history.pushState(history.state, '', targetUrl);
+            }
+        } else {
+            history.pushState(history.state, '', targetUrl);
+        }
+    }
+
+    /** hook合集/播单切p回调 */
     protected callAppointPart = (p: number, state: Record<'aid' | 'cid', number>) => {
         if (this.destroy) return Reflect.deleteProperty(window, 'callAppointPart');
         this.aid = state.aid;
@@ -558,14 +608,7 @@ export class PageAV extends Page {
             const sameAid = Number(vue.$store.state.aid) === Number(state.aid);
             vue.setP(targetP);
             if (sameAid) {
-                const pParam = targetP > 1 ? `/?p=${targetP}` : '';
-                const targetUrl = `/video/av${state.aid}${pParam}`;
-                const curUrl = location.pathname + location.search;
-                if (targetP === 1 && curUrl === `/video/av${state.aid}/?p=1`) {
-                    history.replaceState(history.state, '', targetUrl);
-                } else if (curUrl !== targetUrl && curUrl !== `/video/av${state.aid}/${pParam ? `?p=${targetP}` : ''}`) {
-                    history.pushState(history.state, '', targetUrl);
-                }
+                this.updatePartUrl(state.aid, targetP, true);
                 return;
             }
             // 评论和标签通过修改组件aid刷新
@@ -577,9 +620,11 @@ export class PageAV extends Page {
                     vue.pages = d.View.pages || [];
                     vue.setP(targetP);
                     // 下方视频推荐
-                    document.querySelector<any>('#recommend_report')?.__vue__.init(d.Related);
+                    document.querySelector<any>('#recommend_report')?.__vue__?.init(d.Related);
                     // 标签
-                    document.querySelector<any>('#v_tag').__vue__.$data.tags = d.Tags;
+                    try {
+                        document.querySelector<any>('#v_tag').__vue__.$data.tags = d.Tags;
+                    } catch { }
                     // 记录视频数据
                     videoInfo.aidDatail(d.View);
                     this.syncDocumentTitle(d.View?.title);
@@ -598,15 +643,16 @@ export class PageAV extends Page {
                         if (this._isStaffMode) {
                             this.restoreSingleUp(d.Card?.card);
                         }
+                        if (!this.enableUgcSection) {
+                            vue.$nextTick(() => vue.$forceUpdate());
+                        }
                     }
                 })
                 .catch(e => {
                     toast.error('更新视频信息失败', e)();
                 })
                 .finally(() => {
-                    // 切换合集视频时保留p参数，避免刷新后分P信息丢失
-                    const pParam = targetP > 1 ? `/?p=${targetP}` : '';
-                    history.pushState(history.state, '', `/video/av${state.aid}${pParam}`);
+                    this.updatePartUrl(state.aid, targetP, false);
                 });
         }
     }
