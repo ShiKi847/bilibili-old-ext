@@ -35,3 +35,31 @@
   - `npm run tsc && npm run build` 0 错误通过；
   - 首页（`/zh-Hans`）热加载与视频页（`av117687556511049`）扩展侧控制台报错清零（0 条扩展脚本报错），`anti-fouc` 自动释放，`chrome.action` 点击可正常唤出 `BLOD.ui` 设置面板，Service Worker 会话规则稳定且无残留状态；
   - 视频页 LCP 主要瓶颈定位为模板内 `static.hdslb.com/js/jquery.qrcode.min.js`（因 `VdomTool.createElement` 默认设置 `script.async = false`，阻塞后续本地播放器与业务脚本执行约 `3,808 ms`，导致 `Load delay` 占 LCP 5,139 ms 的 84.5%）。
+
+---
+
+### `2026-11-29T18:47:17+09:00` — Edge 部署与 GitHub `v1.0.0` Release 收工
+
+- 通过 `cua-driver` 将 `dist/` 成功部署至 Microsoft Edge（`edge://extensions/`，ID：`lplbncddigcgbngfbgeimajofmfepjhh`，开启状态且无报错）。
+- 更新 `README.md` 为普通用户优先的 GitHub Releases 离线包安装指南。
+- 完成本地 Git 提交（`3ce5c2b`、`c535779`）并推送至 `https://github.com/ShiKi847/bilibili-old-ext`（`main` 分支与 `v1.0.0` 标签），同步发布 `v1.0.0` Release 及 `bilibili-old-ext-v1.0.0.zip` 离线包。
+
+
+---
+
+### `2026-12-12T23:46:47+09:00` — 迁移代码瘦身与性能优化并发布 `v1.1.0`
+
+- **等价迁移优化**：对照主仓 `plugin_perf_migration_guide.md` 与 `perf_code_only.diff`，逐文件适配落地至 `scripts/build.mjs`（新增 `textMinifyPlugin`）、`src/page/{av,list,page,header}.ts`、`src/core/{comment,player,url}.ts`、`src/utils/{element,vdomtool}.ts`、`src/utils/hook/{node,webpack,xhr}.ts`；删除冗余 `src/html/list.html`；运行脚本无损压缩 `src/json/index-icon.json`（全量 559 条，`320.7 KB -> 50.5 KB`，修复 12 条 `https:https://`）与 `src/json/toview.json`（`262.6 KB -> 3.8 KB`）。
+- **插件版特化与稳定性红线保护**：完整保留 `releaseAntiFoucBarrier()`、`player.ts` `GM.getResourceURL` 本地直连、`vdomtool.ts` `jquery.min.js` → `URLS.JQUERY`（`s1.hdslb.com`）重定向，以及三层新版视频脚本阻断、Vue 销毁前“三解除”、旧版顶栏三态守护与 `syncDocumentTitle`。
+- **验证、推送与部署**：`npm run tsc` 0 报错、`npm run build` 构建成功，`dist/index.js` 从 `966,254 B` 降至 `684,142 B`（**-29.20%**），559 条动图展开 100% 校验无错；版本号升至 `1.1.0`，提交 `232ecb2` 并推送至 `origin/main`；通过 `cua-driver` 在独立 Edge 窗口重载扩展，确认更新至 `1.1.0` 且开启正常。
+- **排障记录**：定位主仓油猴版在本机出现白屏系 `static.hdslb.com/js/jquery.min.js` 连接超时（>18s）且未替换至 `s1.hdslb.com` 所致，已为用户提供主仓修复提示词。
+
+
+---
+
+### `2026-12-13T12:23:00+09:00` — 修复视频页播放量/弹幕量/硬币数/收藏数显示为 `--`（v1.1.1）
+
+- **根因**：`v1.1.0` 将 `PageAV.handleDetailData()` 中的 `/x/web-interface/archive/stat?` hook 改为延迟 `JSON.stringify(stat)`，但 `const stat = res.data.View.stat || {}` 未做浅拷贝；旧版 `video.b1b7706abd590dd295794f540f7669a5d8d978b3.js` 的 `loadVideoData` 收到 `view/detail` 后会原地将 `View.stat` 的 `view`/`danmaku`/`coin`/`favorite`/`share` 覆写为 `"--"`，导致随后 `checkoutCacheData()` 拿到已被污染的 `"--"`。
+- **改动与验证**：
+  - `src/page/av.ts`：改为 `const stat = res.data.View.stat ? { ...res.data.View.stat } : {};` 浅拷贝快照，并与主仓 `d:\Desktop\bilibili_old`（`v10.13.20`）双仓同步修复。
+  - `package.json`、`public/manifest.json` 升级至 `1.1.1`，通过 `npm run tsc`、`npm run build`、`node --check dist/index.js`，提交推送至 `origin/main` 并在独立 Edge 窗口重载扩展生效。

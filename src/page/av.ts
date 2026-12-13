@@ -300,10 +300,10 @@ export class PageAV extends Page {
         if (res && res.data) {
             if (res.data.View) {
                 this.syncDocumentTitle(res.data.View.title);
-                const stat = res.data.View.stat || {};
+                const stat = res.data.View.stat ? { ...res.data.View.stat } : {};
                 this.removeStatHook?.();
                 this.removeStatHook = xhrHook.async('/x/web-interface/archive/stat?', undefined, async () => {
-                    // 原接口被429，使用本处数据替代（按需序列化）
+                    // 原接口被429/404，使用本处数据替代（需浅拷贝 stat，避免旧版 loadVideoData 将原对象字段原地覆写为 "--"）
                     const response = `{ "code": 0, "message": "0", "ttl": 1, "data": ${JSON.stringify(stat)} }`;
                     return { response, responseText: response, responseType: 'json' };
                 });
