@@ -2,6 +2,9 @@ import { URLS } from "../io/urls";
 import { debug } from "./debug";
 import { htmlVnode, normalizeVdom, Vdom } from "./htmlvnode";
 
+const STATIC_JQUERY_RE = /^(?:https?:)?\/\/static\.hdslb\.com\/js\/jquery\.min\.js$/i;
+const STATIC_FOOTER_RE = /^(?:https?:)?\/\/static\.hdslb\.com\/common\/js\/footer\.js$/i;
+
 export class VdomTool {
     protected vdom: Vdom[];
     protected scriptPromises: Promise<void>[] = [];
@@ -38,9 +41,14 @@ export class VdomTool {
             const isScript = element.tagName === 'script';
             for (const key in element.props) {
                 const rawVal = element.props[key];
-                const val = (isScript && key === 'src' && rawVal === '//static.hdslb.com/js/jquery.min.js')
-                    ? URLS.JQUERY
-                    : rawVal;
+                let val = rawVal;
+                if (isScript && key === 'src') {
+                    if (STATIC_JQUERY_RE.test(rawVal)) {
+                        val = URLS.JQUERY;
+                    } else if (STATIC_FOOTER_RE.test(rawVal)) {
+                        val = URLS.FOOTER;
+                    }
+                }
                 node.setAttribute(key, val);
             }
         }

@@ -35,6 +35,7 @@ export class URLS {
     static readonly SEASON_RANK_LIST = URLS.P_AUTO + URLS.D_API + '/pgc/season/rank/web/list';
     static readonly VIDEO = URLS.P_AUTO + URLS.D_STATIC_S + '/js/video.min.js';
     static readonly JQUERY = URLS.P_AUTO + URLS.D_S1 + '/bfs/static/jinkela/long/js/jquery/jquery1.7.2.min.js';
+    static readonly FOOTER = URLS.P_AUTO + URLS.D_S1 + '/bfs/seed/jinkela/footer-v2/footer.js';
     static readonly ARTICLE_CARDS = URLS.P_AUTO + URLS.D_API + '/x/article/cards';
     static readonly VIEW_DETAIL = URLS.P_AUTO + URLS.D_API + '/x/web-interface/view/detail';
     static readonly VIEW = URLS.P_AUTO + URLS.D_API + '/view';

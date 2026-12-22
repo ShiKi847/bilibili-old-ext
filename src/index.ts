@@ -99,13 +99,22 @@ if (frameAllowed) {
         } catch (e) { }
     }
 
-    // 提前暂缓新版视频页/播单页脚本与 webpackJsonp，防止配置未就绪期间新版 video.js / playlist.js 抢先加载并在 updateDom 后覆写旧版 DOM
+    // 提前暂缓新版视频页/播单页/历史记录页脚本与 webpackJsonp，防止配置未就绪期间新版脚本抢先加载并在 updateDom 后覆写旧版 DOM 或触发跳转
     const isInitialVideoPage = /(\/s)?\/video\/[AaBb][Vv]/.test(location.href);
     const isInitialListPage = /\/list\/(ml)?\d/.test(location.href) && !/watchlater/.test(location.href);
-    if (isInitialVideoPage || isInitialListPage) {
+    const isInitialHistoryPage = /(?:\/account)?\/history(?:\/|\?|#|$)/.test(location.href);
+    if (isInitialVideoPage || isInitialListPage || isInitialHistoryPage) {
         const earlyModernPatterns = isInitialListPage
             ? [/\/bfs\/static\/jinkela\/video\//, /\/bfs\/static\/jinkela\/playlist\//]
-            : [/\/bfs\/static\/jinkela\/video\//];
+            : isInitialHistoryPage
+                ? [
+                    /\/bfs\/static\/shanks\/history-record\//,
+                    /\/bfs\/static\/history-record\/(?:vendor|app)_(?!8186959b)/,
+                    /\/bfs\/seed\/laputa-(?:entry-)?header\//,
+                    /\/bfs\/seed\/laputa-footer\//,
+                    /\/bfs\/seed\/jinkela\/short\/b-mirror\//,
+                ]
+                : [/\/bfs\/static\/jinkela\/video\//];
         webpackBlock(earlyModernPatterns);
         deferScripts(earlyModernPatterns);
     }
@@ -155,6 +164,7 @@ if (frameAllowed) {
             cdn.update(status.cdn);
             Comment.commentJumpUrlTitle = status.commentJumpUrlTitle;
             Comment.resolvePictures = status.commentPicture;
+            let earlyGateKept = false;
             if (BLOD.path[2] !== 'm.bilibili.com') {
                 let listHandled = false;
                 if (BLOD.path[2] == 'www.bilibili.com' && /^\/(?:zh-[a-z]+\/?)?(?:index\.[^/]*)?$/i.test(location.pathname)) {
@@ -168,17 +178,16 @@ if (frameAllowed) {
                 // 统一重写为旧版AV页 + 播单数据注入，替代原先的播单模拟方案
                 if (status.playlist && /\/list\/(ml)?\d/.test(location.href) && !/watchlater/.test(location.href)) {
                     listHandled = true;
+                    earlyGateKept = true;
                     player.loadEmbedPlayer();
                     new PageList();
                 }
                 if (!listHandled && status.av && /(\/s)?\/video\/[AaBb][Vv]/.test(location.href)) {
                     // SEO重定向
                     BLOD.path[3] === "s" && urlCleaner.updateLocation(location.href.replace("s/video", "video"));
+                    earlyGateKept = true;
                     player.loadEmbedPlayer();
                     new PageAV();
-                } else if (!listHandled) {
-                    webpackUnblock();
-                    releaseScripts();
                 }
                 if (status.player && (/\/festival\//.test(location.href) || (/player\./.test(location.href) || /webplayer\/embed/.test(location.href) && !location.href.includes("ancient")))) {
                     player.loadConnectPlayer();
@@ -192,6 +201,7 @@ if (frameAllowed) {
                     new PageWatchlater();
                 }
                 if (status.history && /(?:\/account)?\/history(?:\/|\?|#|$)/.test(location.href)) {
+                    earlyGateKept = true;
                     new PageHistory();
                 }
                 // 旧版 /playlist/video/pl 仍走原有播单逻辑
@@ -237,6 +247,10 @@ if (frameAllowed) {
                         new PageDocumentary();
                     }
                 }
+            }
+            if (!earlyGateKept) {
+                webpackUnblock();
+                releaseScripts();
             }
             if (!shouldMaskRouteForRewrite(status)) {
                 releaseAntiFoucBarrier();
