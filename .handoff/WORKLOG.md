@@ -63,3 +63,25 @@
 - **改动与验证**：
   - `src/page/av.ts`：改为 `const stat = res.data.View.stat ? { ...res.data.View.stat } : {};` 浅拷贝快照，并与主仓 `d:\Desktop\bilibili_old`（`v10.13.20`）双仓同步修复。
   - `package.json`、`public/manifest.json` 升级至 `1.1.1`，通过 `npm run tsc`、`npm run build`、`node --check dist/index.js`，提交推送至 `origin/main` 并在独立 Edge 窗口重载扩展生效。
+
+
+---
+
+### `2026-12-22T12:54:16+09:00` — 修复历史记录页一直白屏加载中问题并同步双仓发布（v1.1.2 / 2dcd11d）
+
+- **根因**：① 全仓 16 个旧版 HTML 模板中唯独 `src/html/history.html` 使用了带协议的 `https://static.hdslb.com/js/jquery.min.js`，绕过 `vdomtool.ts` 的 `=== '//static.hdslb.com/js/jquery.min.js'` 替换；当前 `static.hdslb.com` 挂起 11.8s+ 返回 502 并被 `ERR_BLOCKED_BY_ORB` 拦截，经 `VdomTool` 默认 `async = false` 堵死整条脚本执行队列（`vendor_8186959b.js`、`app_8186959b.js` 虽 0.46s 下载完毕但无法执行）；② 同域失效的 `footer.js` 排在主脚本之前造成二次阻塞，且 `favicon.ico` 挂起拖住标签页转圈；③ `history.html` 额外加载 2MB `header-v2/header.js` 导致重复挂载顶栏，`PageHistory` 缺少新版脚本阻断（`/history` 的 `shanks/history-record` 与 `/account/history` 的重定向包 `app_d0026f29.js`）且 `archive()` 的 `new URL(args[1])` 未传 base URL 导致「纯视频历史记录」静默抛错失效。
+- **改动与验证**：
+  - `src/io/urls.ts`、`src/utils/vdomtool.ts`、`src/page/header.ts`：新增 `URLS.FOOTER`（`//s1.hdslb.com/bfs/seed/jinkela/footer-v2/footer.js`），将 `vdomtool.ts` 改为协议无关正则统一替换 `jquery.min.js` 与 `footer.js`。
+  - `src/html/history.html`、`src/page/history.ts`、`src/index.ts`：替换为 `s1.hdslb.com` 有效脚本并将 `footer.js` 后置、切换为经典 `header/header.js` 与 `//www.bilibili.com/favicon.ico`；补齐历史记录页早期脚本门禁（`earlyGateKept`）与 `neutralizeScriptPatterns`、修正标题与 `new URL(args[1], location.href)`；并与主仓 `d:\Desktop\bilibili_old`（`v10.13.21`）同步修复。
+  - 升级至 `1.1.2`，通过 `npm run tsc`、`npm run build`、`node --check`、无头 Edge CDP 抓包（<1s `complete`、0 失败脚本）及 `cua-driver` 重载 Edge 扩展后登录态实机访问 `/history` 验证，提交 `2dcd11d` 并推送至 `origin/main`。
+
+
+---
+
+### `2026-12-23T22:36:15+09:00` — 修复搜索页首屏先闪现“顶栏 + 页脚顶到上方”再显示搜索结果的问题（双仓同步，待提交）
+
+- **根因**：`v1.1.2` 将 `static.hdslb.com/common/js/footer.js` 全局重定向至高速的 `s1.hdslb.com/bfs/seed/jinkela/footer-v2/footer.js`；旧版 `search.js` 在 `window.__INITIAL_STATE__` 为空时需先异步请求 `x/web-interface/search/all/v2` 后才 `app.$mount('#search-app')`，期间 `#search-app` 高度为 `0`；而 `footer-v2/footer.js` 立刻把 `.footer.bili-footer` 替换为 `.international-footer`，绕过了 `search.0.css` 原有的 `.bili-footer { display: none }`，导致 456px 页脚顶在 42px 顶栏下方闪现约 600ms。同时 `PageSearch` 缺少新版脚本门禁、`this.style()` 位于 `updateDom()` 之前、`favicon.ico` 仍指向 `static.hdslb.com`，且海外 `/zh-Hans/all` 路径会导致旧版路由失配空白。
+- **改动与验证**：
+  - `src/html/search.html`：`<head>` 内联 0ms CSS 在 `#search-app` 未被替换（或 `#server-search-app:empty`）时隐藏 `.international-footer`/`.bili-footer`，挂载后自动显示底部页脚；`favicon.ico` 与 `jquery`/`footer.js` 直指 `www.bilibili.com` 与 `s1.hdslb.com`。
+  - `src/page/search.ts`、`src/index.ts`：补齐 `isInitialSearchPage` 早期门禁（`earlyGateKept`）与 `neutralizeScriptPatterns`（拦 `laputa-search`/`laputa-header`/`laputa-footer`/`b-mirror`）；`this.style()` 后置至 `updateDom()` 之后；`location()` 同步剥离 `/zh-[a-z]+` 语言前缀；同步修复主仓 `d:\Desktop\bilibili_old`。
+  - 通过 `npm run tsc`、`npm run build`、`node --check`、无头 Edge CDP 时序断言（`/all?keyword=...` 与 `/` 均 `flashed: false`、`0` 网络失败）及 `cua-driver` 新开 Edge 窗口重载扩展后的实机刷新连拍检验（加载中段保持干净白底，无页脚闪现，随后正常渲染搜索结果）。改动暂留本地工作区待用户确认提交。

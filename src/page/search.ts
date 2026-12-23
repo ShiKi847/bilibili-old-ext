@@ -12,15 +12,21 @@ import { timeout } from '../utils/timer';
 import { Page } from "./page";
 
 export class PageSearch extends Page {
+    protected override neutralizeScriptPatterns = [
+        /\/bfs\/static\/shanks\/laputa-search\//,
+        /\/bfs\/seed\/laputa-(?:entry-)?header\//,
+        /\/bfs\/seed\/laputa-footer\//,
+        /\/bfs\/seed\/jinkela\/short\/b-mirror\//,
+    ];
     constructor() {
         super(html);
         this.location();
         this.initState();
         this.hotword();
-        this.style();
         this.gat();
         this.rqt();
         this.updateDom();
+        this.style();
     }
 
     /** 修复搜索推荐词 */
@@ -30,6 +36,11 @@ export class PageSearch extends Page {
 
     /** 修正URL */
     protected location() {
+        // 兼容海外语言前缀（如 /zh-Hans/all），同步归一化避免旧版 VueRouter 失配白屏
+        const strippedPath = location.pathname.replace(/^\/zh-[a-z]+(?=\/|$)/i, '') || '/';
+        if (strippedPath !== location.pathname) {
+            history.replaceState(history.state, '', strippedPath + location.search + location.hash);
+        }
         // 搜索首页不应含有任何路径
         poll(() => location.href.endsWith('/all'), () => {
             urlCleaner.updateLocation(location.origin);

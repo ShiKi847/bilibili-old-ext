@@ -99,11 +99,12 @@ if (frameAllowed) {
         } catch (e) { }
     }
 
-    // 提前暂缓新版视频页/播单页/历史记录页脚本与 webpackJsonp，防止配置未就绪期间新版脚本抢先加载并在 updateDom 后覆写旧版 DOM 或触发跳转
+    // 提前暂缓新版视频页/播单页/历史记录页/搜索页脚本与 webpackJsonp，防止配置未就绪期间新版脚本抢先加载并在 updateDom 后覆写旧版 DOM 或触发跳转
     const isInitialVideoPage = /(\/s)?\/video\/[AaBb][Vv]/.test(location.href);
     const isInitialListPage = /\/list\/(ml)?\d/.test(location.href) && !/watchlater/.test(location.href);
     const isInitialHistoryPage = /(?:\/account)?\/history(?:\/|\?|#|$)/.test(location.href);
-    if (isInitialVideoPage || isInitialListPage || isInitialHistoryPage) {
+    const isInitialSearchPage = location.hostname === 'search.bilibili.com';
+    if (isInitialVideoPage || isInitialListPage || isInitialHistoryPage || isInitialSearchPage) {
         const earlyModernPatterns = isInitialListPage
             ? [/\/bfs\/static\/jinkela\/video\//, /\/bfs\/static\/jinkela\/playlist\//]
             : isInitialHistoryPage
@@ -114,7 +115,14 @@ if (frameAllowed) {
                     /\/bfs\/seed\/laputa-footer\//,
                     /\/bfs\/seed\/jinkela\/short\/b-mirror\//,
                 ]
-                : [/\/bfs\/static\/jinkela\/video\//];
+                : isInitialSearchPage
+                    ? [
+                        /\/bfs\/static\/shanks\/laputa-search\//,
+                        /\/bfs\/seed\/laputa-(?:entry-)?header\//,
+                        /\/bfs\/seed\/laputa-footer\//,
+                        /\/bfs\/seed\/jinkela\/short\/b-mirror\//,
+                    ]
+                    : [/\/bfs\/static\/jinkela\/video\//];
         webpackBlock(earlyModernPatterns);
         deferScripts(earlyModernPatterns);
     }
@@ -219,6 +227,7 @@ if (frameAllowed) {
                     new PageRead();
                 }
                 if (status.search && BLOD.path[2] == "search.bilibili.com") {
+                    earlyGateKept = true;
                     new PageSearch();
                 }
                 if (/\/moe\/2018\/jp\/home/.test(location.href)) {
